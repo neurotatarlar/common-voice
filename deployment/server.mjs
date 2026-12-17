@@ -33,12 +33,8 @@ app.get('/ready', async (_, res) => {
   res.sendStatus(200)
 })
 if (enabled) {
-  if (
-    !/^[\w.+-]+@[\w.-]+\.[a-z]+$/i.test(env.OPERATOR_CONTACT || '') ||
-    !env.SESSION_SECRET ||
-    env.SESSION_SECRET.length < 32
-  )
-    throw Error('Missing contact or session secret')
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32)
+    throw Error('Missing session secret')
   if (env.OIDC_ISSUER)
     app.use(
       auth({
@@ -112,6 +108,24 @@ if (enabled)
     req.person.consent_version === version ? next() : notice(req, res, true),
   )
 mountFrontend(app, db, preview)
+app.post(
+  '/api/privacy-request',
+  rateLimit({ windowMs: 3600000, limit: 10 }),
+  express.urlencoded({ extended: false, limit: '16kb' }),
+  async (req, res) => {
+    const message = req.body?.message
+    if (typeof message !== 'string' || !message.trim() || message.length > 1500)
+      return res.sendStatus(400)
+    const { rows } = await db.query(
+      'INSERT INTO privacy_requests(contributor,message) VALUES($1,$2) RETURNING id',
+      [req.person.id, message.trim()],
+    )
+    res
+      .status(201)
+      .type('text')
+      .send('Кабул ителде / Request received — ' + rows[0].id)
+  },
+)
 app.get('/api/v1/user_client', (req, res) => {
   res.json(
     req.member

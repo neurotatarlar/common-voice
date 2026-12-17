@@ -41,7 +41,9 @@ const Footer = React.memo(() => {
     <strong>{operator}</strong>
     <Localized id="privacy"><a href={`/${locale}/privacy`} /></Localized>
     <Localized id="terms"><a href={`/${locale}/terms`} /></Localized>
-    <a href="https://github.com/neurotatarlar/common-voice">GitHub</a>
+    <a href="https://huggingface.co/yasalma">Hugging Face</a>
+    <a href="https://github.com/neurotatarlar">GitHub</a>
+    <a href="https://github.com/neurotatarlar/common-voice">Source</a>
   </div></div></footer>
   return (
     <footer>

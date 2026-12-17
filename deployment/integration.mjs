@@ -26,7 +26,6 @@ Object.assign(process.env, {
   OIDC_CLIENT_ID: 'test',
   OIDC_SECRET: 'test',
   ADMIN_SUBJECTS: 'test',
-  OPERATOR_CONTACT: 'test@example.org',
 })
 const admin = new pg.Client({ connectionString: process.env.DATABASE_URL })
 await admin.connect()
@@ -121,6 +120,14 @@ try {
     1,
   )
   await db.query('DELETE FROM feedback')
+  const privacy = await fetch(origin + '/tt/privacy')
+  assert.match(await privacy.text(), /huggingface.co\/yasalma/)
+  assert.equal(
+    (await request('privacy-request', '', JSON.stringify({ message: 'Test' })))
+      .status,
+    201,
+  )
+  assert.equal((await db.query('SELECT FROM privacy_requests')).rowCount, 1)
   const page = await fetch(origin + '/tt')
   assert.match(await page.text(), /yasalma.*|CC0/)
   const consent = await fetch(origin + '/api/consent', {
