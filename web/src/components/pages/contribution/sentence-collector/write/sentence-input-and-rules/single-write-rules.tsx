@@ -161,7 +161,7 @@ export const SinglewriteRules = ({
           <li className="last-rule" />
         </Localized>
       </ul>
-      {showLoginInstruction && (
+      {showLoginInstruction && !document.documentElement.dataset.guestOnly && (
         <Localized
           id="login-instruction-multiple-sentences"
           elems={{ loginLink: <a href="/login" /> }}>

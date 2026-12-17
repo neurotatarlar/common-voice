@@ -178,7 +178,7 @@ export const AddingQuestions = ({
               ),
               emailFragment: (
                 <a
-                  href="mailto:commonvoice@mozilla.com"
+                  href={document.documentElement.dataset.operator ? '/contact' : "mailto:commonvoice@mozilla.com"}
                   target="_blank"
                   rel="noreferrer"
                   className="underlined-link"

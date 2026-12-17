@@ -30,7 +30,35 @@ async function translations(locale) {
       .sort()
       .map(file => readFile(join(folder, file), 'utf8')),
   )
-  return parts.join('\n\n')
+  return parts
+    .join('\n\n')
+    .replaceAll(
+      'commonvoice@mozilla.com',
+      locale === 'tt' ? 'элемтә формасы' : 'contact form',
+    )
+}
+
+export function mountLegacyRoutes(app, guestOnly) {
+  app.get(['/record', '/tt/record', '/en/record'], (_, res) =>
+    res.redirect('/tt/speak'),
+  )
+  app.get(
+    ['/tt/sentence-collector-redirect', '/en/sentence-collector-redirect'],
+    (_, res) => res.redirect('/tt/write'),
+  )
+  if (guestOnly)
+    app.get(
+      /^\/(tt|en)\/(?:login-(?:success|failure)|review|profile(?:\/.*)?|dashboard(?:\/.*)?|awards|challenge|goals|stats)\/?$/,
+      (req, res) => res.redirect('/' + req.params[0]),
+    )
+  // Legacy upstream links have no local programme or dataset catalogue.
+  app.get(
+    /^\/(tt|en)\/(?:language\/request(?:\/success)?|partner|landing\/sodedif|data|datasets|olddatasets|demo(?:\/.*)?|challenge-terms)\/?$/,
+    (req, res) => res.redirect('/' + req.params[0] + '/about'),
+  )
+  app.get(/^\/en\/(speak|listen|write|review)\/?$/, (req, res) =>
+    res.redirect('/tt/' + req.params[0]),
+  )
 }
 
 export function mountFrontend(app, db, preview) {
@@ -102,6 +130,7 @@ export function mountFrontend(app, db, preview) {
   app.get('/spontaneous-speech/beta/api/v1/locales', (_, res) =>
     res.json({ locales: { contributable: [] } }),
   )
+  app.get('/spontaneous-speech/*path', (_, res) => res.redirect('/tt/speak'))
   app.get('/cross-locale-messages.json', (_, res) => res.json({}))
   app.get('/api/v1/server_date', (_, res) => res.json(new Date()))
   app.get(

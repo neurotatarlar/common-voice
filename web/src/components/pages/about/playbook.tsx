@@ -22,7 +22,7 @@ interface TabEntryType {
   contentComponent: React.ComponentType<any> & { getFragment?: any };
 }
 
-const tabs: TabEntryType[] = [
+const allTabs: TabEntryType[] = [
   {
     title: PLAYBOOK.WHAT_IS_LANGUAGE,
     contentComponent: WhatIsLanguage,
@@ -65,6 +65,10 @@ const tabs: TabEntryType[] = [
   },
 ];
 
+const tabs = document.documentElement.dataset.operator
+  ? allTabs.filter(tab => [PLAYBOOK.WHAT_IS_LANGUAGE, PLAYBOOK.HOW_RECORD_QUALITY, PLAYBOOK.HOW_VALIDATE].includes(tab.title))
+  : allTabs;
+
 const TabEntry = React.memo(
   ({
     tabEntry,
@@ -93,7 +97,7 @@ const Playbook = React.memo(() => {
   useEffect(() => {
     if (location.search && location.search.includes('tab=')) {
       const tab = location.search.split('tab=');
-      if (tab.length > 1 && Object.values(PLAYBOOK).includes(tab[1])) {
+      if (tab.length > 1 && tabs.some(item => item.title === tab[1])) {
         updateActiveTab(tab[1]);
       }
     }

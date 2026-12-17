@@ -213,6 +213,7 @@ let LocalizedPage: any = class extends React.Component<
     isContributable: boolean
     route: string
   }) {
+    if (document.documentElement.dataset.operator && !isContributable) return true
     if (isContributable && (route === URLS.SPEAK || route === URLS.LISTEN)) {
       return false
     } else if (route === URLS.WRITE || route === URLS.REVIEW) {

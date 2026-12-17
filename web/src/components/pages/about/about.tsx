@@ -42,6 +42,8 @@ const About: React.FC<PropsFromState> = ({ isSubscribedToMailingList }) => {
           [section, SectionComponent]: [string | Record<string, string>, any],
           index: number
         ) => {
+          if (document.documentElement.dataset.operator &&
+              (section === SECTIONS.SUBSCRIBE || section === SECTIONS.GET_INVOLVED)) return null;
           if (typeof section === 'object') {
             return <SectionComponent key={`section-${index}`} {...section} />;
           }

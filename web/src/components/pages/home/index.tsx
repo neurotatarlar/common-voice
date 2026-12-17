@@ -25,12 +25,14 @@ const Home = () => {
     <Page className="home">
       <HeroSection isLocaleContributable={isLocaleContributable} />
       <ActionItemsSection isLocaleContributable={isLocaleContributable} />
+      {!document.documentElement.dataset.operator && <>
       <CommunitySection />
       <FeaturedSection />
       <DevelopersSection />
       <GetInvolvedSection isLocaleContributable={isLocaleContributable} />
       <PartnerSection />
       <PartnersSection />
+      </>}
     </Page>
   )
 }

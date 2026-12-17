@@ -41,7 +41,7 @@ export const OffensiveContent: React.FC<SidebarContentProps> = ({
               ),
               emailFragment: (
                 <a
-                  href="mailto:commonvoice@mozilla.com"
+                  href={document.documentElement.dataset.operator ? '/contact' : "mailto:commonvoice@mozilla.com"}
                   target="_blank"
                   rel="noreferrer"
                 />

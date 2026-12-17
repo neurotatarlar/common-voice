@@ -49,7 +49,7 @@ export const ActionItemsSection: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="card">
+          {!document.documentElement.dataset.operator && (<div className="card">
             <div className="card-image spontaneous" />
             <div className="card-body">
               <Localized id="spontaneous-card-header">
@@ -65,7 +65,7 @@ export const ActionItemsSection: React.FC<Props> = ({
                 <ChevronRight />
               </LinkButton>
             </div>
-          </div>
+          </div>)}
 
           <div className="card">
             <div className="card-image language-text" />

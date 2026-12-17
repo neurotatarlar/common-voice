@@ -682,7 +682,9 @@ class SpeakPage extends React.Component<Props, State> {
     }
 
     if (!user.account) {
-      if (!hasSeenFirstCTA) {
+      if (document.documentElement.dataset.guestOnly) {
+        this.resetState()
+      } else if (!hasSeenFirstCTA) {
         // display first CTA screen if it has not been seen it before
         // and the user does not have an account
         this.setState({ shouldShowFirstCTA: true })

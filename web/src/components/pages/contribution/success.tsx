@@ -74,7 +74,7 @@ function Success({
       ? api.fetchDailyClipsCount()
       : api.fetchDailyVotesCount()
     ).then(value => {
-      setContributionCount(value + SET_COUNT);
+      setContributionCount(document.documentElement.dataset.operator ? value : value + SET_COUNT);
     });
     return () => {
       killAnimation.current = true;
@@ -161,7 +161,7 @@ function Success({
             </Localized>
           </div>
         )
-      ) : (
+      ) : document.documentElement.dataset.guestOnly ? null : (
         <div className="info-card">
           <Localized id="profile-explanation">
             <p />

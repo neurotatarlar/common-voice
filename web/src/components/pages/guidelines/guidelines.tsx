@@ -206,7 +206,7 @@ const Guidelines = () => {
               </Localized>
             </div>
 
-            <LinkButton rounded blank href={`mailto:${COMMON_VOICE_EMAIL}`}>
+            <LinkButton rounded blank href={document.documentElement.dataset.operator ? '/contact' : `mailto:${COMMON_VOICE_EMAIL}`}>
               <MailIcon />
               <Localized id="contact-common-voice" />
             </LinkButton>

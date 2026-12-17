@@ -69,6 +69,7 @@ const Nav: React.FC<NavProps> = ({
 
   const ref = useOutsideClick(handleClickOutside)
 
+  const independent = Boolean(document.documentElement.dataset.operator)
   const renderMenu = (menuItem: NavItem) => {
     const menu = (
       <ContributeMenu
@@ -77,7 +78,9 @@ const Nav: React.FC<NavProps> = ({
         setShowMenu={handleNavItemClick}
         showMobileMenu={activeNavItem === menuItem}
         isUserLoggedIn={Boolean(account)}
-        menuItems={menuItems[menuItem].items}
+        menuItems={menuItems[menuItem].items?.filter(item =>
+          !independent || (item.type !== 'spontaneous' && !item.externalHref && item.localizedId !== 'partners')
+        )}
         menuLabel={menuItem}
         menuTooltip={menuItems[menuItem].menuTooltip}
         menuAriaLabel={menuItems[menuItem].menuAriaLabel}
@@ -93,6 +96,7 @@ const Nav: React.FC<NavProps> = ({
       <div className="nav-links">
         <div className={shouldExpandNavItems ? 'fade-in' : 'fade-out'}>
           {typedObjectKeys(menuItems).map(key => {
+            if (independent && key === 'download') return null
             return (
               <React.Fragment key={key}>
                 {renderMenu(key)}

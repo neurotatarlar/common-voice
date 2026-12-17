@@ -1,4 +1,5 @@
-import { notice } from './notice.mjs'
+import { mountSentenceSubmission, mountSentenceReview } from './sentences.mjs'
+import { notice, consentDestination } from './notice.mjs'
 import express from 'express'
 import { auth } from 'express-openid-connect'
 import { rateLimit } from 'express-rate-limit'
@@ -6,7 +7,7 @@ import cookieParser from 'cookie-parser'
 import { createClient } from 'redis'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { mountFrontend } from './frontend.mjs'
+import { mountFrontend, mountLegacyRoutes } from './frontend.mjs'
 import { db, transaction } from './db.mjs'
 import * as store from './storage.mjs'
 
@@ -63,15 +64,22 @@ app.use((req, res, next) => {
     return res.sendStatus(403)
   next()
 })
+app.get(['/contact', '/tt/contact', '/en/contact'], (req, res) =>
+  res.redirect(
+    (req.path.startsWith('/en/') ? '/en' : '/tt') + '/privacy#contact',
+  ),
+)
 app.get(/^\/(?:tt\/|en\/)?(?:privacy|terms)(?:\/.*)?$/, (req, res) =>
   notice(req, res),
 )
 if (!enabled || !env.OIDC_ISSUER)
   app.get(['/login', '/logout'], (_, res) => res.redirect('/tt'))
+mountLegacyRoutes(app, !enabled || !env.OIDC_ISSUER)
 const protectedPaths = ['/api', ...(enabled ? ['/tt', '/en'] : [])]
 app.use(
   protectedPaths,
-  rateLimit({ windowMs: 60000, limit: 90 }),
+  rateLimit({ windowMs: 60000, limit: 360 }),
+  rateLimit({ windowMs: 60000, limit: 90, skip: req => req.method === 'GET' }),
   cookieParser(env.SESSION_SECRET),
   express.json(),
 )
@@ -149,7 +157,7 @@ app.post(
       [version, req.person.id],
     )
     if (req.is('application/x-www-form-urlencoded'))
-      return res.redirect(303, '/tt')
+      return res.redirect(303, consentDestination(req.body.destination))
     res.sendStatus(204)
   },
 )
@@ -206,6 +214,28 @@ app.get('/api/v1/stats/languages', async (_, res) => {
     },
   ])
 })
+app.get(['/api/v1/clips/voices', '/api/v1/tt/clips/voices'], async (_, res) => {
+  const { rows } = await db.query(
+    `SELECT to_char(created_at,'YYYY-MM-DD') AS date,count(distinct speaker)::int AS value
+ FROM clips WHERE consent_version=$1 GROUP BY 1 ORDER BY 1`,
+    [version],
+  )
+  res.json(rows)
+})
+app.get(
+  ['/api/v1/contribution_activity', '/api/v1/tt/contribution_activity'],
+  async (req, res) => {
+    const { rows } = await db.query(
+      `WITH activity AS (
+ SELECT created_at FROM clips WHERE consent_version=$1 AND ($2::uuid IS NULL OR speaker=$2)
+ UNION ALL SELECT v.created_at FROM votes v JOIN clips c ON c.id=v.clip_id WHERE consent_version=$1 AND ($2::uuid IS NULL OR voter=$2))
+ SELECT h AS date,count(a.created_at)::int AS value FROM generate_series(date_trunc('hour',now())-interval '9 hours',date_trunc('hour',now()),interval '1 hour') h
+ LEFT JOIN activity a ON a.created_at>=h AND a.created_at<h+interval '1 hour' GROUP BY h ORDER BY h`,
+      [version, req.query.from === 'you' ? req.person.id : null],
+    )
+    res.json(rows)
+  },
+)
 function batchSize(req) {
   return Math.min(50, Math.max(1, Number.parseInt(req.query.count, 10) || 1))
 }
@@ -250,15 +280,15 @@ app.post(
 )
 app.get('/api/v1/tt/clips/daily_count', async (req, res) => {
   const { rows } = await db.query(
-    'SELECT count(*)::int AS total FROM clips WHERE speaker=$1 AND created_at>=current_date',
-    [req.person.id],
+    'SELECT count(*)::int AS total FROM clips WHERE created_at>=current_date AND consent_version=$1',
+    [version],
   )
   res.json(rows[0].total)
 })
 app.get('/api/v1/tt/clips/votes/daily_count', async (req, res) => {
   const { rows } = await db.query(
-    'SELECT count(*)::int AS total FROM votes WHERE voter=$1 AND created_at>=current_date',
-    [req.person.id],
+    'SELECT count(*)::int AS total FROM votes v JOIN clips c ON c.id=v.clip_id WHERE v.created_at>=current_date AND c.consent_version=$1',
+    [version],
   )
   res.json(rows[0].total)
 })
@@ -323,7 +353,15 @@ app.post(
       "SELECT FROM sentences WHERE id=$1 AND status='accepted' AND NOT EXISTS (SELECT FROM clips WHERE speaker=$2 AND sentence_id=$1)",
       [sentence, req.person.id],
     )
-    if (!eligible.rowCount) return res.sendStatus(409)
+    if (!eligible.rowCount) {
+      const previous = await db.query(
+        'SELECT FROM clips WHERE speaker=$1 AND sentence_id=$2 AND consent_version=$3',
+        [req.person.id, sentence, version],
+      )
+      return res
+        .status(409)
+        .send(previous.rowCount ? 'ALREADY_EXISTS' : 'UNAVAILABLE')
+    }
     const audio = await mp3(req.body)
     const path = 'tt/' + randomUUID() + '.mp3'
     await store.upload(store.clips, path, audio, 'audio/mpeg')
@@ -334,7 +372,7 @@ app.post(
       [req.person.id, sentence, path, version, Math.round(audio.length / 12)],
     )
     if (!result.rowCount) await store.remove(store.clips, path)
-    if (!result.rowCount) return res.sendStatus(409)
+    if (!result.rowCount) return res.status(409).send('ALREADY_EXISTS')
     res.status(201).json({ challengeEnded: false })
   },
 )
@@ -363,34 +401,10 @@ app.post('/api/v1/tt/clips/:id/votes', async (req, res) => {
     WHERE id=$2 AND speaker<>$1 AND consent_version=$4 ON CONFLICT DO NOTHING`,
     [req.person.id, req.params.id, req.body.isValid, version],
   )
-  if (!result.rowCount) return res.sendStatus(409)
+  if (!result.rowCount) return res.status(409).send('ALREADY_EXISTS')
   res.json({ challengeEnded: false })
 })
-app.post('/api/v1/sentences', async (req, res) => {
-  if (preview) return res.sendStatus(403)
-  const text = req.body?.sentence
-  const source = req.body?.source
-  if (
-    req.body?.localeName !== 'tt' ||
-    typeof source !== 'string' ||
-    !source.trim() ||
-    source.length > 500 ||
-    /[\r\n\t]/.test(source)
-  )
-    return res.sendStatus(400)
-  if (
-    typeof text !== 'string' ||
-    !text.trim() ||
-    text.length > 500 ||
-    /[\r\n\t]/.test(text)
-  )
-    return res.sendStatus(400)
-  const result = await db.query(
-    "INSERT INTO sentences(text,source,author,status) VALUES ($1,$3,$2,'pending') ON CONFLICT DO NOTHING",
-    [text.trim(), req.person.id, source.trim()],
-  )
-  res.sendStatus(result.rowCount ? 201 : 409)
-})
+mountSentenceSubmission(app, preview)
 app.use('/api', (req, res, next) => (req.member ? next() : res.sendStatus(403)))
 app.get('/api/admin/reports', async (req, res) => {
   if (!req.admin) return res.sendStatus(403)
@@ -432,37 +446,7 @@ app.post('/api/profile', async (req, res) => {
   )
   res.sendStatus(204)
 })
-app.get('/api/v1/sentences/review', async (req, res) => {
-  const { rows } = await db.query(
-    `SELECT id AS "sentenceId",text AS sentence,source,1 AS "localeId", false AS "isValid", '' AS "variantTag", '' AS "variantName" FROM sentences s WHERE status='pending' AND author<>$1
-    AND NOT EXISTS (SELECT FROM sentence_votes WHERE sentence_id=s.id AND voter=$1) ORDER BY created_at LIMIT 1`,
-    [req.person.id],
-  )
-  res.json(rows)
-})
-app.post('/api/v1/sentences/vote', async (req, res) => {
-  const { sentence_id, vote } = req.body
-  if (typeof vote !== 'boolean') return res.sendStatus(400)
-  const saved = await transaction(async client => {
-    const values = [sentence_id, req.person.id]
-    const pending = await client.query(
-      "SELECT FROM sentences WHERE id=$1 AND author<>$2 AND status='pending' FOR UPDATE",
-      values,
-    )
-    if (!pending.rowCount) return false
-    const result = await client.query(
-      'INSERT INTO sentence_votes VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
-      [...values, vote],
-    )
-    await client.query(
-      `UPDATE sentences SET status=CASE WHEN $2 THEN 'accepted' ELSE 'rejected' END
-      WHERE id=$1 AND (SELECT count(*) FROM sentence_votes WHERE sentence_id=$1 AND valid=$2)>=2`,
-      [sentence_id, vote],
-    )
-    return result.rowCount
-  })
-  res.sendStatus(saved ? 204 : 409)
-})
+mountSentenceReview(app)
 app.post(
   '/api/v1/tt/bulk_submissions',
   express.raw({ type: 'text/plain', limit: '1mb' }),

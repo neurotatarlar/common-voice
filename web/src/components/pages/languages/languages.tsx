@@ -353,7 +353,7 @@ const LanguagesPage = ({ getString }: WithLocalizationProps) => {
               <p />
             </Localized>
           </div>
-          <div className="text">
+          {!document.documentElement.dataset.operator && (<div className="text">
             <div className="inner">
               <p>
                 <Localized id="request-language-text" />{' '}
@@ -366,7 +366,7 @@ const LanguagesPage = ({ getString }: WithLocalizationProps) => {
                 <Localized id="request-language-button"></Localized>
               </LinkButton>
             </div>
-          </div>
+          </div>)}
         </div>
         <div className="language-sections">
           <section className="launched">
@@ -468,12 +468,12 @@ const LanguagesPage = ({ getString }: WithLocalizationProps) => {
             )}
           </section>
         </div>
-        <section className="donate-banner-section">
+        {!document.documentElement.dataset.operator && (<section className="donate-banner-section">
           <DonateBanner
             donateCTALocalizedId="languages-donate-banner-cta"
             donateCTAExplanationLocalizedId="languages-donate-banner-cta-explanation"
           />
-        </section>
+        </section>)}
       </Page>
     </React.Fragment>
   )

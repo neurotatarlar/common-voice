@@ -77,7 +77,7 @@ const LanguageSelect = ({
         searchBoxPlaceholder={l10n.getString('dataset-searchbox-placeholder')}
         searchBoxAriaLabel={l10n.getString('dataset-searchbox-aria-label')}
         notFoundMessage={l10n.getString('dataset-search-no-results')}
-        bottomComponent={<RequestNewLanguageLink />}
+        bottomComponent={document.documentElement.dataset.operator ? null : <RequestNewLanguageLink />}
         isMobile={isMobile}
         onChange={onLocaleChange}
       />
