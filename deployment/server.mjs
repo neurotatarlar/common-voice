@@ -132,7 +132,7 @@ app.get('/api/v1/user_client', (req, res) => {
       ? {
           client_id: req.person.id,
           username: req.person.display_name,
-          languages: [],
+          languages: req.person.languages,
           awards: [],
         }
       : null,
@@ -157,6 +157,54 @@ app.use('/api', (req, res, next) => {
   if (!preview && req.person.consent_version !== version)
     return res.sendStatus(403)
   next()
+})
+app.patch('/api/v1/anonymous_user', async (req, res) => {
+  const languages = req.body?.languages
+  if (
+    req.member ||
+    !Array.isArray(languages) ||
+    languages.length > 20 ||
+    JSON.stringify(languages).length > 4096
+  )
+    return res.sendStatus(400)
+  await db.query('UPDATE contributors SET languages=$1 WHERE id=$2', [
+    JSON.stringify(languages),
+    req.person.id,
+  ])
+  res.json({ client_id: req.person.id, languages })
+})
+const clipStats = `WITH counts AS (
+  SELECT c.id,c.created_at,c.speaker,c.duration_ms,
+    count(*) FILTER(WHERE v.valid)>=2 AND count(*) FILTER(WHERE v.valid)>count(*) FILTER(WHERE NOT v.valid) AS validated
+  FROM clips c LEFT JOIN votes v ON v.clip_id=c.id WHERE c.consent_version=$1 GROUP BY c.id)`
+app.get(['/api/v1/clips/stats', '/api/v1/tt/clips/stats'], async (_, res) => {
+  const { rows } = await db.query(
+    clipStats +
+      ` SELECT to_char(created_at,'YYYY-MM-DD') AS date,
+    count(*)::int AS total, (count(*) FILTER(WHERE validated))::int AS valid FROM counts GROUP BY 1 ORDER BY 1`,
+    [version],
+  )
+  res.json(rows)
+})
+app.get('/api/v1/stats/languages', async (_, res) => {
+  const { rows } = await db.query(
+    clipStats +
+      ` SELECT count(distinct speaker)::int AS "speakersCount",
+    coalesce(sum(duration_ms),0)::float8/3600000 AS "recordedHours",
+    coalesce(sum(duration_ms) FILTER(WHERE validated),0)::float8/3600000 AS "validatedHours",
+    (SELECT count(*)::int FROM sentences WHERE status='accepted') AS total FROM counts`,
+    [version],
+  )
+  const { total, ...stats } = rows[0]
+  res.json([
+    {
+      ...stats,
+      locale: 'tt',
+      is_contributable: true,
+      sentencesCount: { currentCount: total, targetSentenceCount: 5000 },
+      lastFetched: new Date(),
+    },
+  ])
 })
 function batchSize(req) {
   return Math.min(50, Math.max(1, Number.parseInt(req.query.count, 10) || 1))
@@ -280,9 +328,10 @@ app.post(
     const path = 'tt/' + randomUUID() + '.mp3'
     await store.upload(store.clips, path, audio, 'audio/mpeg')
     const result = await db.query(
-      `INSERT INTO clips(speaker,sentence_id,path,consent_version)
-    SELECT $1,id,$3,$4 FROM sentences WHERE id=$2 AND status='accepted' ON CONFLICT DO NOTHING`,
-      [req.person.id, sentence, path, version],
+      `INSERT INTO clips(speaker,sentence_id,path,consent_version,duration_ms)
+    SELECT $1,id,$3,$4,$5 FROM sentences WHERE id=$2 AND status='accepted' ON CONFLICT DO NOTHING`,
+      // Constant 96 kbps MP3 output gives approximately 12 bytes per millisecond.
+      [req.person.id, sentence, path, version, Math.round(audio.length / 12)],
     )
     if (!result.rowCount) await store.remove(store.clips, path)
     if (!result.rowCount) return res.sendStatus(409)
@@ -363,7 +412,7 @@ app.patch('/api/v1/user_client', async (req, res) => {
   res.json({
     client_id: req.person.id,
     username: name.trim(),
-    languages: [],
+    languages: req.person.languages,
     awards: [],
   })
 })

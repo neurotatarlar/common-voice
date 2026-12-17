@@ -9,7 +9,7 @@ import './non-production-banner.css';
 const NonProductionBanner = () => {
   const [hide, setHide] = useState(isProduction());
 
-  if (hide) {
+  if (hide || (document.documentElement.dataset.operator && !document.documentElement.dataset.previewNotice)) {
     return null;
   }
 

@@ -169,6 +169,13 @@ try {
     assert.equal((await vote(reviewer)).status, 200)
     assert.equal((await vote(reviewer)).status, 409)
   }
+  const [stats] = await (await request('v1/stats/languages', speaker)).json()
+  assert.equal(stats.speakersCount, 1)
+  assert.ok(stats.validatedHours > 0)
+  assert.equal(
+    (await (await request('v1/tt/clips/stats', speaker)).json())[0].valid,
+    1,
+  )
   const release = spawn(process.execPath, ['release.mjs'], {
     cwd: import.meta.dirname,
     stdio: 'inherit',
