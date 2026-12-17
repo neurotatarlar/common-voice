@@ -1,0 +1,8 @@
+**
+!web/src/**
+!server/data/tt/**
+!deployment/*.mjs
+!deployment/client.js
+!deployment/package*.json
+!deployment/public/**
+!deployment/migrations/**

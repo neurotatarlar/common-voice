@@ -1,0 +1,29 @@
+name: Review Common Voice upstream
+on: workflow_dispatch
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  merge:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Prepare review branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git remote add upstream https://github.com/common-voice/common-voice.git
+          git fetch upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then exit 0; fi
+          branch="sync/common-voice-$GITHUB_RUN_ID"
+          git switch -c "$branch"
+          git config user.name github-actions
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git merge --no-ff --no-edit upstream/main
+          git diff --name-only HEAD^ HEAD -- server/src/lib/model/db/migrations > "$RUNNER_TEMP/migrations"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "Review upstream Common Voice changes" --body "Review PostgreSQL parity for these upstream migration changes
+          $(cat "$RUNNER_TEMP/migrations")"

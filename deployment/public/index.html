@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="tt">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Татар тавышы · Neurotatarlar</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      max-width: 820px;
+      padding: 24px;
+      color: #153a35;
+      background: #f5f6ef;
+      font: 18px/1.55 system-ui;
+    }
+    header,
+    nav,
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+    header {
+      justify-content: space-between;
+    }
+    a {
+      color: #006958;
+    }
+    h1 {
+      font-size: clamp(35px, 6vw, 58px);
+      letter-spacing: -0.04em;
+      margin: 40px 0 16px;
+    }
+    article {
+      padding: clamp(16px, 5vw, 44px);
+      background: white;
+      border: 1px solid #d5ded2;
+      border-radius: 20px;
+      margin: 20px 0;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      padding: 12px 18px;
+      border: 1px solid #aebfb7;
+      border-radius: 10px;
+      max-width: 100%;
+    }
+    button {
+      background: #086859;
+      color: white;
+      border: 0;
+      cursor: pointer;
+      margin: 4px;
+    }
+    button:hover {
+      background: #094738;
+    }
+    button:disabled {
+      opacity: 0.55;
+    }
+    nav button {
+      background: transparent;
+      color: #14594c;
+      margin: 0;
+      padding: 8px;
+    }
+    nav button:hover,
+    nav button.active {
+      background: #d7eae0;
+    }
+    audio,
+    textarea {
+      display: block;
+      width: 100%;
+      margin: 16px 0;
+    }
+    #text {
+      font-size: clamp(24px, 4vw, 36px);
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+    footer,
+    details {
+      font-size: 15px;
+      margin-top: 28px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    #message {
+      color: #8e3219;
+    }
+    label {
+      display: block;
+      margin: 10px 0;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <header>
+    <strong>Neurotatarlar</strong><a id="login" href="/login">Керү</a>
+  </header>
+  <h1>Татар тавышы</h1>
+  <p>Татар телендә ачык аудиоҗыентык булдыруга өлеш кертегез.</p>
+  <article id="consent" hidden>
+    <p>
+      Мин үз тавышымны һәм кулланырга хокукым булган текстларны
+      <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>
+      шартларында бастырырга ризамын. Аларны һәркем, шул исәптән коммерция
+      максатларында һәм ясалма интеллектны өйрәтү өчен, бушлай куллана ала.
+    </p>
+    <label
+      ><input type="checkbox" id="agree" /> Шартларны һәм хосусыйлык
+      кагыйдәләрен укыдым, ризамын.</label
+    >
+    <button id="accept" disabled>Дәвам итү</button>
+  </article>
+  <main hidden>
+    <nav>
+      <button data-page="speak">Яздыру</button
+      ><button data-page="listen">Тыңлау</button
+      ><button data-page="write">Җөмлә өстәү</button
+      ><button data-page="review" class="member">Тикшерү</button
+      ><button data-page="profile" class="member">Профиль</button
+      ><button data-page="admin" id="admin">Гаризалар</button>
+    </nav>
+    <article id="panel"></article>
+  </main>
+  <p role="status" id="message"></p>
+  <details>
+    <summary>Шартлар һәм хосусыйлык</summary>
+    <p>
+      Үзегез язган яки җәмәгать милкендә булган җөмләләрне генә җибәрегез. Шәхси
+      мәгълүмат кертмәгез. Язмаларны башка катнашучылар тыңлый. Тавышыгыздан
+      сезне танып белергә мөмкин. Ачык җыентыкта аудио, текст, очраклы
+      идентификатор һәм тавыш бирү нәтиҗәләре басыла. Йөкләп алынган
+      күчермәләрне кире кайтарып булмый.
+    </p>
+    <p>
+      Сайт cookie аша катнашучыны таный. Керү өчен Auth0, мәгълүматларны саклау
+      өчен Aiven һәм Backblaze кулланыла. Профиль мәгълүматлары җыентыкка керми.
+      Мәгълүматны бетерү яки сораулар өчен <span id="contact"></span>.
+    </p>
+  </details>
+  <footer>
+    <a href="https://github.com/neurotatarlar/common-voice"
+      >Чыганак коды · MPL 2.0</a
+    >
+    Mozilla Common Voice нигезендә төзелде. Neurotatarlar — Mozilla белән рәсми
+    бәйләнеше булмаган мөстәкыйль проект.
+  </footer>
+  <script type="module" src="/voice.js"></script>
+</html>

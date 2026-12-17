@@ -1,0 +1,346 @@
+import express from 'express'
+import { auth } from 'express-openid-connect'
+import { rateLimit } from 'express-rate-limit'
+import cookieParser from 'cookie-parser'
+import { createClient } from 'redis'
+import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { db, transaction } from './db.mjs'
+import * as store from './storage.mjs'
+
+const env = process.env
+const app = express()
+const origin = env.CV_PUBLIC_ORIGIN
+const enabled = env.CV_COLLECTION_OPEN === 'true'
+const version = 'cc0-1.0-v1'
+const admins = (env.ADMIN_SUBJECTS || '').split(',').filter(Boolean)
+const redis = createClient({ url: env.REDIS_URL, disableOfflineQueue: true })
+redis.on('error', error => console.error(error.code))
+await redis.connect()
+app.set('trust proxy', 1)
+app.disable('x-powered-by')
+app.get('/ready', async (_, res) => {
+  await db.query('SELECT id FROM sentences LIMIT 1')
+  await redis.ping()
+  res.sendStatus(200)
+})
+if (enabled) {
+  if (
+    !env.OPERATOR_CONTACT ||
+    !admins.length ||
+    !env.SESSION_SECRET ||
+    env.SESSION_SECRET.length < 32
+  )
+    throw Error('Missing contact, admin subjects or session secret')
+  app.use(
+    auth({
+      authRequired: false,
+      baseURL: origin,
+      issuerBaseURL: env.OIDC_ISSUER,
+      clientID: env.OIDC_CLIENT_ID,
+      clientSecret: env.OIDC_SECRET,
+      secret: env.SESSION_SECRET,
+      auth0Logout: true,
+      authorizationParams: {
+        response_type: 'code',
+        scope: 'openid email profile',
+      },
+    }),
+  )
+}
+app.use((req, res, next) => {
+  if (!enabled)
+    return res
+      .status(503)
+      .send('Neurotatarlar · Татарча тавыш җыю тиздән башланачак.')
+  if (req.method !== 'GET' && req.get('origin') !== origin)
+    return res.sendStatus(403)
+  next()
+})
+app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))))
+app.use(
+  '/api',
+  rateLimit({ windowMs: 60000, limit: 90 }),
+  cookieParser(env.SESSION_SECRET),
+  express.json(),
+)
+app.use('/api', async (req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  const user = req.oidc.user
+  const guest = req.signedCookies.guest || randomUUID()
+  if (!user && !req.signedCookies.guest)
+    res.cookie('guest', guest, {
+      signed: true,
+      secure: true,
+      httpOnly: true,
+      sameSite: 'lax',
+      maxAge: 31536000000,
+    })
+  const subject = user ? 'oidc:' + user.sub : 'guest:' + guest
+  const result = await db.query('SELECT * FROM contributors WHERE subject=$1', [
+    subject,
+  ])
+  req.person =
+    result.rows[0] ||
+    (
+      await db.query(
+        'INSERT INTO contributors(subject) VALUES ($1) ON CONFLICT(subject) DO UPDATE SET subject=excluded.subject RETURNING *',
+        [subject],
+      )
+    ).rows[0]
+  req.admin = Boolean(user && admins.includes(user.sub))
+  req.member = Boolean(user)
+  next()
+})
+app.get('/api/me', async (req, res) => {
+  const { id, display_name, daily_goal, consent_version } = req.person
+  const { rows } = await db.query(
+    'SELECT count(*) FROM clips WHERE speaker=$1 AND created_at>=current_date',
+    [id],
+  )
+  res.json({
+    display_name,
+    daily_goal,
+    today: rows[0].count,
+    member: req.member,
+    admin: req.admin,
+    consent: consent_version === version,
+    contact: env.OPERATOR_CONTACT,
+  })
+})
+app.post('/api/consent', async (req, res) => {
+  if (req.body?.version !== version) return res.sendStatus(400)
+  await db.query(
+    'UPDATE contributors SET consent_version=$1,consent_at=now() WHERE id=$2',
+    [version, req.person.id],
+  )
+  res.sendStatus(204)
+})
+app.use('/api', (req, res, next) => {
+  if (req.person.consent_version !== version) return res.sendStatus(403)
+  next()
+})
+app.get('/api/v1/tt/sentences', async (req, res) => {
+  const result = await db.query(
+    `SELECT id,text FROM sentences s WHERE status='accepted'
+    AND NOT EXISTS (SELECT FROM clips WHERE sentence_id=s.id AND speaker=$1) ORDER BY random() LIMIT 1`,
+    [req.person.id],
+  )
+  res.json(result.rows)
+})
+function mp3(data) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'ffmpeg',
+      [
+        '-nostdin',
+        '-v',
+        'error',
+        '-protocol_whitelist',
+        'pipe',
+        '-i',
+        'pipe:0',
+        '-vn',
+        '-map_metadata',
+        '-1',
+        '-t',
+        '31',
+        '-ac',
+        '1',
+        '-ar',
+        '48000',
+        '-b:a',
+        '96k',
+        '-f',
+        'mp3',
+        'pipe:1',
+      ],
+      { timeout: 15000, stdio: ['pipe', 'pipe', 'ignore'] },
+    )
+    const parts = []
+    child.stdout.on('data', chunk => parts.push(chunk))
+    child.on('error', reject)
+    child.stdin.on('error', reject)
+    child.on('close', code => {
+      const audio = Buffer.concat(parts)
+      if (code || audio.length < 3000 || audio.length > 365000)
+        reject(Object.assign(Error('Invalid recording'), { status: 422 }))
+      else resolve(audio)
+    })
+    child.stdin.end(data)
+  })
+}
+app.post(
+  '/api/v1/tt/clips',
+  express.raw({ type: 'audio/*', limit: '5mb' }),
+  async (req, res) => {
+    const sentence = req.get('sentence-id')
+    if (!Buffer.isBuffer(req.body) || !sentence) return res.sendStatus(400)
+    if (!/^[0-9a-f-]{36}$/i.test(sentence)) return res.sendStatus(400)
+    const eligible = await db.query(
+      "SELECT FROM sentences WHERE id=$1 AND status='accepted' AND NOT EXISTS (SELECT FROM clips WHERE speaker=$2 AND sentence_id=$1)",
+      [sentence, req.person.id],
+    )
+    if (!eligible.rowCount) return res.sendStatus(409)
+    const audio = await mp3(req.body)
+    const path = 'tt/' + randomUUID() + '.mp3'
+    await store.upload(store.clips, path, audio, 'audio/mpeg')
+    const result = await db.query(
+      `INSERT INTO clips(speaker,sentence_id,path,consent_version)
+    SELECT $1,id,$3,$4 FROM sentences WHERE id=$2 AND status='accepted' ON CONFLICT DO NOTHING`,
+      [req.person.id, sentence, path, version],
+    )
+    if (!result.rowCount) await store.remove(store.clips, path)
+    res.sendStatus(result.rowCount ? 201 : 409)
+  },
+)
+app.get('/api/v1/tt/clips', async (req, res) => {
+  const { rows } = await db.query(
+    `SELECT c.id,c.path,s.text FROM clips c JOIN sentences s ON s.id=c.sentence_id
+    WHERE speaker<>$1 AND NOT EXISTS (SELECT FROM votes WHERE clip_id=c.id AND voter=$1)
+    ORDER BY random() LIMIT 1`,
+    [req.person.id],
+  )
+  const clip = rows[0]
+  res.json(
+    clip
+      ? [
+          {
+            id: clip.id,
+            text: clip.text,
+            audioSrc: await store.signedUrl(store.clips, clip.path),
+          },
+        ]
+      : [],
+  )
+})
+app.post('/api/v1/tt/clips/:id/votes', async (req, res) => {
+  if (typeof req.body?.isValid !== 'boolean') return res.sendStatus(400)
+  const result = await db.query(
+    `INSERT INTO votes(clip_id,voter,valid) SELECT id,$1,$3 FROM clips
+    WHERE id=$2 AND speaker<>$1 ON CONFLICT DO NOTHING`,
+    [req.person.id, req.params.id, req.body.isValid],
+  )
+  res.sendStatus(result.rowCount ? 204 : 409)
+})
+app.post('/api/v1/sentences', async (req, res) => {
+  const text = req.body?.sentence
+  if (
+    typeof text !== 'string' ||
+    !text.trim() ||
+    text.length > 500 ||
+    /[\r\n\t]/.test(text)
+  )
+    return res.sendStatus(400)
+  const result = await db.query(
+    "INSERT INTO sentences(text,source,author,status) VALUES ($1,'community',$2,'pending') ON CONFLICT DO NOTHING",
+    [text.trim(), req.person.id],
+  )
+  res.sendStatus(result.rowCount ? 201 : 409)
+})
+app.use('/api', (req, res, next) => (req.member ? next() : res.sendStatus(403)))
+app.post('/api/profile', async (req, res) => {
+  const { name, goal } = req.body
+  if (
+    typeof name !== 'string' ||
+    name.length > 80 ||
+    !Number.isInteger(goal) ||
+    goal < 1 ||
+    goal > 1000
+  )
+    return res.sendStatus(400)
+  await db.query(
+    'UPDATE contributors SET display_name=$1,daily_goal=$2 WHERE id=$3',
+    [name, goal, req.person.id],
+  )
+  res.sendStatus(204)
+})
+app.get('/api/v1/sentences/review', async (req, res) => {
+  const { rows } = await db.query(
+    `SELECT id,text FROM sentences s WHERE status='pending' AND author<>$1
+    AND NOT EXISTS (SELECT FROM sentence_votes WHERE sentence_id=s.id AND voter=$1) ORDER BY created_at LIMIT 1`,
+    [req.person.id],
+  )
+  res.json(rows)
+})
+app.post('/api/v1/sentences/vote', async (req, res) => {
+  const { sentence_id, vote } = req.body
+  if (typeof vote !== 'boolean') return res.sendStatus(400)
+  const saved = await transaction(async client => {
+    const values = [sentence_id, req.person.id]
+    const pending = await client.query(
+      "SELECT FROM sentences WHERE id=$1 AND author<>$2 AND status='pending' FOR UPDATE",
+      values,
+    )
+    if (!pending.rowCount) return false
+    const result = await client.query(
+      'INSERT INTO sentence_votes VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+      [...values, vote],
+    )
+    await client.query(
+      `UPDATE sentences SET status=CASE WHEN $2 THEN 'accepted' ELSE 'rejected' END
+      WHERE id=$1 AND (SELECT count(*) FROM sentence_votes WHERE sentence_id=$1 AND valid=$2)>=2`,
+      [sentence_id, vote],
+    )
+    return result.rowCount
+  })
+  res.sendStatus(saved ? 204 : 409)
+})
+app.post(
+  '/api/v1/tt/bulk_submissions',
+  express.raw({ type: 'text/plain', limit: '1mb' }),
+  async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length)
+      return res.sendStatus(400)
+    const path = 'pending/' + randomUUID() + '.txt'
+    await store.upload(store.submissions, path, req.body, 'text/plain')
+    await db.query('INSERT INTO submissions(author,path) VALUES ($1,$2)', [
+      req.person.id,
+      path,
+    ])
+    res.sendStatus(201)
+  },
+)
+app.use('/api/admin', (req, res, next) =>
+  req.admin ? next() : res.sendStatus(403),
+)
+app.get('/api/admin/submissions', async (_, res) => {
+  const { rows } = await db.query(
+    'SELECT id,path FROM submissions WHERE reviewed_at IS NULL ORDER BY created_at LIMIT 50',
+  )
+  res.json(
+    await Promise.all(
+      rows.map(async row => ({
+        id: row.id,
+        url: await store.signedUrl(store.submissions, row.path),
+      })),
+    ),
+  )
+})
+app.post('/api/admin/submissions/:id', async (req, res) => {
+  if (typeof req.body?.accept !== 'boolean') return res.sendStatus(400)
+  await transaction(async client => {
+    const { rows } = await client.query(
+      'UPDATE submissions SET reviewed_at=now() WHERE id=$1 AND reviewed_at IS NULL RETURNING *',
+      [req.params.id],
+    )
+    if (!rows.length || !req.body.accept) return
+    const file = await store.read(store.submissions, rows[0].path)
+    const lines = (await file.Body.transformToString())
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+    await client.query(
+      `INSERT INTO sentences(text,source,author,status) SELECT line,$2,$3,'pending'
+      FROM unnest($1::text[]) line ON CONFLICT DO NOTHING`,
+      [lines, rows[0].path, rows[0].author],
+    )
+  })
+  res.sendStatus(204)
+})
+app.use((err, req, res, next) => {
+  console.error(req.path, err.code || err.name)
+  res.sendStatus(err.code === '22P02' ? 400 : err.status || 500)
+})
+app.listen(9000)

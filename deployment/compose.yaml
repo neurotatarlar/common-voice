@@ -1,0 +1,24 @@
+name: ttvoice
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.20
+    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru
+  app:
+    image: ${VOICE_IMAGE:?Specify the immutable image}
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 0.90
+    pids_limit: 100
+    env_file: /etc/ttvoice/voice.env
+    volumes:
+      - /etc/ttvoice/aiven-ca.pem:/run/aiven-ca.pem:ro
+    ports:
+      - 127.0.0.1:9010:9000
+    depends_on: [redis]
+    logging:
+      options:
+        max-size: 10m
+        max-file: '3'

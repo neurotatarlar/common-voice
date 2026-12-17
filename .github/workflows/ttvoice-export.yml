@@ -1,0 +1,19 @@
+name: Export private Tatar dataset
+on: workflow_dispatch
+permissions: {}
+jobs:
+  export:
+    if: github.ref == 'refs/heads/main' && vars.TTVOICE_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Package validated clips on the VPS
+        env:
+          KEY: ${{ secrets.TTVOICE_SSH_KEY }}
+          HOST_KEY: ${{ secrets.TTVOICE_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/deploy ttvoice@87.242.117.200 export-tt
