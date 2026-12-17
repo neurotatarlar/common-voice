@@ -32,6 +32,12 @@ async function translations(locale) {
   )
   return parts
     .join('\n\n')
+    .replace(
+      /^accept-privacy-and-terms = .*$/m,
+      locale === 'tt'
+        ? 'accept-privacy-and-terms = Язмаларымны CC0 шартларында тапшырам. <termsLink>Шартларны</termsLink> һәм <privacyLink>хосусыйлык сәясәтен</privacyLink> кабул итәм.'
+        : 'accept-privacy-and-terms = I dedicate my recordings under CC0 and agree to the <termsLink>Terms</termsLink> and <privacyLink>Privacy Notice</privacyLink>.',
+    )
     .replaceAll(
       'commonvoice@mozilla.com',
       locale === 'tt' ? 'элемтә формасы' : 'contact form',
@@ -95,7 +101,7 @@ export function mountFrontend(app, db, preview) {
         )
       html = html.replace(
         '<html ',
-        '<html data-operator="yasalma" ' +
+        '<html data-operator="yasalma" data-recording-consent="cc0-1.0-v1" ' +
           (preview || !process.env.OIDC_ISSUER
             ? 'data-guest-only="true" '
             : ''),

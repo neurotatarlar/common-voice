@@ -484,7 +484,14 @@ class SpeakPage extends React.Component<Props, State> {
               hasEarnedSessionToast = false,
               showFirstStreakToast = false,
               challengeEnded = true,
-            } = await api.uploadClip(recording.blob, sentence.id, this.demoMode)
+            } = await api.uploadClip(
+              recording.blob,
+              sentence.id,
+              this.demoMode,
+              hasAgreed || user.privacyAgreed
+                ? document.documentElement.dataset.recordingConsent
+                : undefined
+            )
             URL.revokeObjectURL(recording.url)
             try {
               sessionStorage.setItem(

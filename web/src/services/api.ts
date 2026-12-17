@@ -270,7 +270,8 @@ export default class API {
   uploadClip(
     blob: Blob,
     sentenceId: string,
-    fromDemo?: boolean
+    fromDemo?: boolean,
+    recordingConsent?: string
   ): Promise<{
     showFirstContributionToast?: boolean
     hasEarnedSessionToast?: boolean
@@ -282,6 +283,7 @@ export default class API {
       headers: {
         'Content-Type': blob.type,
         'sentence-id': sentenceId,
+        ...(recordingConsent ? { 'x-recording-consent': recordingConsent } : {}),
         challenge: getChallenge(this.user),
         'from-demo': fromDemo ? 'true' : 'false',
         source: 'web',

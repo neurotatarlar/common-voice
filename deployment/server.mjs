@@ -1,5 +1,5 @@
 import { mountSentenceSubmission, mountSentenceReview } from './sentences.mjs'
-import { notice, consentDestination } from './notice.mjs'
+import { notice } from './notice.mjs'
 import express from 'express'
 import { auth } from 'express-openid-connect'
 import { rateLimit } from 'express-rate-limit'
@@ -111,10 +111,6 @@ app.use(protectedPaths, async (req, res, next) => {
   req.member = Boolean(user)
   next()
 })
-if (enabled)
-  app.get(/^\/(tt|en)(\/.*)?$/, (req, res, next) =>
-    req.person.consent_version === version ? next() : notice(req, res, true),
-  )
 mountFrontend(app, db, preview)
 app.post(
   '/api/privacy-request',
@@ -147,25 +143,6 @@ app.get('/api/v1/user_client', (req, res) => {
   )
 })
 app.get('/api/v1/user_clients', (_, res) => res.json([]))
-app.post(
-  '/api/consent',
-  express.urlencoded({ extended: false }),
-  async (req, res) => {
-    if (req.body?.version !== version) return res.sendStatus(400)
-    await db.query(
-      'UPDATE contributors SET consent_version=$1,consent_at=now() WHERE id=$2',
-      [version, req.person.id],
-    )
-    if (req.is('application/x-www-form-urlencoded'))
-      return res.redirect(303, consentDestination(req.body.destination))
-    res.sendStatus(204)
-  },
-)
-app.use('/api', (req, res, next) => {
-  if (!preview && req.person.consent_version !== version)
-    return res.sendStatus(403)
-  next()
-})
 app.patch('/api/v1/anonymous_user', async (req, res) => {
   const languages = req.body?.languages
   if (
@@ -346,6 +323,12 @@ app.post(
   '/api/v1/tt/clips',
   express.raw({ type: 'audio/*', limit: '5mb' }),
   async (req, res) => {
+    if (
+      !preview &&
+      req.person.consent_version !== version &&
+      req.get('x-recording-consent') !== version
+    )
+      return res.sendStatus(403)
     const sentence = req.get('sentence-id')
     if (!Buffer.isBuffer(req.body) || !sentence) return res.sendStatus(400)
     if (!/^[0-9a-f-]{36}$/i.test(sentence)) return res.sendStatus(400)
@@ -363,6 +346,11 @@ app.post(
         .send(previous.rowCount ? 'ALREADY_EXISTS' : 'UNAVAILABLE')
     }
     const audio = await mp3(req.body)
+    if (!preview && req.person.consent_version !== version)
+      await db.query(
+        'UPDATE contributors SET consent_version=$1,consent_at=now() WHERE id=$2 AND consent_version IS DISTINCT FROM $1',
+        [version, req.person.id],
+      )
     const path = 'tt/' + randomUUID() + '.mp3'
     await store.upload(store.clips, path, audio, 'audio/mpeg')
     const result = await db.query(

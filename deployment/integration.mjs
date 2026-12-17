@@ -58,17 +58,7 @@ async function guest() {
   const response = await request('v1/user_client', '')
   assert.equal(response.status, 200)
   const cookie = response.headers.get('set-cookie').split(';')[0]
-  assert.equal((await request('v1/tt/sentences', cookie)).status, 403)
-  assert.equal(
-    (
-      await request(
-        'consent',
-        cookie,
-        JSON.stringify({ version: 'cc0-1.0-v1' }),
-      )
-    ).status,
-    204,
-  )
+  assert.equal((await request('v1/tt/sentences', cookie)).status, 200)
   return cookie
 }
 try {
@@ -128,9 +118,6 @@ try {
     201,
   )
   assert.equal((await db.query('SELECT FROM privacy_requests')).rowCount, 1)
-  const page = await fetch(origin + '/tt/speak')
-  const consentHtml = await page.text()
-  assert.match(consentHtml, /rel="icon" type="image\/png" href="\/favicon.png"/)
   const icon = await fetch(origin + '/favicon.png')
   assert.equal(icon.headers.get('content-type'), 'image/png')
   assert.equal(
@@ -139,18 +126,6 @@ try {
       .toString(),
     'PNG',
   )
-  assert.match(consentHtml, /name="destination" value="\/tt\/speak"/)
-  const consent = await fetch(origin + '/api/consent', {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { origin, cookie: page.headers.get('set-cookie').split(';')[0] },
-    body: new URLSearchParams({
-      version: 'cc0-1.0-v1',
-      destination: '/tt/speak',
-    }),
-  })
-  assert.equal(consent.status, 303)
-  assert.equal(consent.headers.get('location'), '/tt/speak')
   const contact = await fetch(origin + '/contact', { redirect: 'manual' })
   assert.equal(contact.headers.get('location'), '/tt/privacy#contact')
   for (const path of [
@@ -288,11 +263,29 @@ try {
         'content-type': 'audio/wav',
       })
     ).status,
+    403,
+  )
+  assert.equal(
+    (
+      await request('v1/tt/clips', speaker, audio, {
+        'sentence-id': sentence.id,
+        'x-recording-consent': 'cc0-1.0-v1',
+        'content-type': 'audio/wav',
+      })
+    ).status,
     201,
   )
   const {
     rows: [clip],
   } = await db.query('SELECT id FROM clips WHERE sentence_id=$1', [sentence.id])
+  assert.equal(
+    (
+      await db.query(
+        "SELECT FROM contributors WHERE consent_version='cc0-1.0-v1' AND consent_at IS NOT NULL",
+      )
+    ).rowCount,
+    1,
+  )
   const vote = cookie =>
     request('v1/tt/clips/' + clip.id + '/votes', cookie, '{"isValid":true}')
   assert.equal((await vote(speaker)).status, 409)
