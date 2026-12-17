@@ -13,7 +13,10 @@ const env = process.env
 const app = express()
 const origin = env.CV_PUBLIC_ORIGIN
 const enabled = env.CV_COLLECTION_OPEN === 'true'
-const version = 'cc0-1.0-v1'
+const preview = env.CV_PREVIEW === 'true'
+if (preview && (enabled || origin !== 'http://localhost:9010' || !env.SESSION_SECRET))
+  throw Error('Preview requires a private localhost origin and signed sessions')
+const version = preview ? 'preview-v1' : 'cc0-1.0-v1'
 const admins = (env.ADMIN_SUBJECTS || '').split(',').filter(Boolean)
 const redis = createClient({ url: env.REDIS_URL, disableOfflineQueue: true })
 redis.on('error', error => console.error(error.code))
@@ -50,7 +53,8 @@ if (enabled) {
   )
 }
 app.use((req, res, next) => {
-  if (!enabled)
+  if (preview && req.get('host') !== 'localhost:9010') return res.sendStatus(403)
+  if (!enabled && !preview)
     return res
       .status(503)
       .send('Neurotatarlar · Татарча тавыш җыю тиздән башланачак.')
@@ -67,12 +71,12 @@ app.use(
 )
 app.use('/api', async (req, res, next) => {
   res.set('Cache-Control', 'no-store')
-  const user = req.oidc.user
+  const user = req.oidc?.user
   const guest = req.signedCookies.guest || randomUUID()
   if (!user && !req.signedCookies.guest)
     res.cookie('guest', guest, {
       signed: true,
-      secure: true,
+      secure: !preview,
       httpOnly: true,
       sameSite: 'lax',
       maxAge: 31536000000,
@@ -100,6 +104,7 @@ app.get('/api/me', async (req, res) => {
     [id],
   )
   res.json({
+    preview,
     display_name,
     daily_goal,
     today: rows[0].count,
@@ -198,9 +203,9 @@ app.post(
 app.get('/api/v1/tt/clips', async (req, res) => {
   const { rows } = await db.query(
     `SELECT c.id,c.path,s.text FROM clips c JOIN sentences s ON s.id=c.sentence_id
-    WHERE speaker<>$1 AND NOT EXISTS (SELECT FROM votes WHERE clip_id=c.id AND voter=$1)
+    WHERE speaker<>$1 AND c.consent_version=$2 AND NOT EXISTS (SELECT FROM votes WHERE clip_id=c.id AND voter=$1)
     ORDER BY random() LIMIT 1`,
-    [req.person.id],
+    [req.person.id, version],
   )
   const clip = rows[0]
   res.json(
@@ -219,12 +224,13 @@ app.post('/api/v1/tt/clips/:id/votes', async (req, res) => {
   if (typeof req.body?.isValid !== 'boolean') return res.sendStatus(400)
   const result = await db.query(
     `INSERT INTO votes(clip_id,voter,valid) SELECT id,$1,$3 FROM clips
-    WHERE id=$2 AND speaker<>$1 ON CONFLICT DO NOTHING`,
-    [req.person.id, req.params.id, req.body.isValid],
+    WHERE id=$2 AND speaker<>$1 AND consent_version=$4 ON CONFLICT DO NOTHING`,
+    [req.person.id, req.params.id, req.body.isValid, version],
   )
   res.sendStatus(result.rowCount ? 204 : 409)
 })
 app.post('/api/v1/sentences', async (req, res) => {
+  if (preview) return res.sendStatus(403)
   const text = req.body?.sentence
   if (
     typeof text !== 'string' ||

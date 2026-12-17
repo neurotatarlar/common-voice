@@ -168,6 +168,15 @@ async function show(next) {
 }
 async function start() {
   me = await api('me')
+  if (me.preview) {
+    $('#login').hidden = true
+    $('[data-page="write"]').hidden = true
+    $('details').hidden = true
+    $('h1').textContent = 'Татар тавышы · Сынау'
+    $('#consent p').textContent =
+      'Сынау язмалары серверда саклана. Аларны башка сынаучылар тыңлый ала. Язмалар ачык җыентыкка кертелми.'
+    $('#agree').nextSibling.textContent = ' Сынау өчен тавышымны яздырырга ризамын.'
+  }
   $('#contact').textContent = me.contact
   if (me.member) {
     $('#login').href = '/logout'
@@ -184,7 +193,7 @@ async function start() {
 }
 $('#agree').onchange = () => ($('#accept').disabled = !$('#agree').checked)
 $('#accept').onclick = run(async () => {
-  await api('consent', { version: 'cc0-1.0-v1' })
+  await api('consent', { version: me.preview ? 'preview-v1' : 'cc0-1.0-v1' })
   await start()
 })
 document

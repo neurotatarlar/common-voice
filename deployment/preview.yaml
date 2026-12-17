@@ -1,0 +1,6 @@
+services:
+  app:
+    environment:
+      CV_PREVIEW: 'true'
+      CV_PUBLIC_ORIGIN: http://localhost:9010
+      CV_COLLECTION_OPEN: 'false'
