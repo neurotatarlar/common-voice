@@ -1,3 +1,4 @@
+import { notice } from './notice.mjs'
 import express from 'express'
 import { auth } from 'express-openid-connect'
 import { rateLimit } from 'express-rate-limit'
@@ -33,27 +34,27 @@ app.get('/ready', async (_, res) => {
 })
 if (enabled) {
   if (
-    !env.OPERATOR_CONTACT ||
-    !admins.length ||
+    !/^[\w.+-]+@[\w.-]+\.[a-z]+$/i.test(env.OPERATOR_CONTACT || '') ||
     !env.SESSION_SECRET ||
     env.SESSION_SECRET.length < 32
   )
-    throw Error('Missing contact, admin subjects or session secret')
-  app.use(
-    auth({
-      authRequired: false,
-      baseURL: origin,
-      issuerBaseURL: env.OIDC_ISSUER,
-      clientID: env.OIDC_CLIENT_ID,
-      clientSecret: env.OIDC_SECRET,
-      secret: env.SESSION_SECRET,
-      auth0Logout: true,
-      authorizationParams: {
-        response_type: 'code',
-        scope: 'openid email profile',
-      },
-    }),
-  )
+    throw Error('Missing contact or session secret')
+  if (env.OIDC_ISSUER)
+    app.use(
+      auth({
+        authRequired: false,
+        baseURL: origin,
+        issuerBaseURL: env.OIDC_ISSUER,
+        clientID: env.OIDC_CLIENT_ID,
+        clientSecret: env.OIDC_SECRET,
+        secret: env.SESSION_SECRET,
+        auth0Logout: true,
+        authorizationParams: {
+          response_type: 'code',
+          scope: 'openid email profile',
+        },
+      }),
+    )
 }
 app.use((req, res, next) => {
   if (preview && req.get('host') !== 'localhost:9010')
@@ -61,19 +62,24 @@ app.use((req, res, next) => {
   if (!enabled && !preview)
     return res
       .status(503)
-      .send('Neurotatarlar · Татарча тавыш җыю тиздән башланачак.')
+      .send('yasalma · Татарча тавыш җыю тиздән башланачак.')
   if (req.method !== 'GET' && req.get('origin') !== origin)
     return res.sendStatus(403)
   next()
 })
-mountFrontend(app, db, preview)
+app.get(/^\/(?:tt\/|en\/)?(?:privacy|terms)(?:\/.*)?$/, (req, res) =>
+  notice(req, res),
+)
+if (!enabled || !env.OIDC_ISSUER)
+  app.get(['/login', '/logout'], (_, res) => res.redirect('/tt'))
+const protectedPaths = ['/api', ...(enabled ? ['/tt', '/en'] : [])]
 app.use(
-  '/api',
+  protectedPaths,
   rateLimit({ windowMs: 60000, limit: 90 }),
   cookieParser(env.SESSION_SECRET),
   express.json(),
 )
-app.use('/api', async (req, res, next) => {
+app.use(protectedPaths, async (req, res, next) => {
   res.set('Cache-Control', 'no-store')
   const user = req.oidc?.user
   const guest = req.signedCookies.guest || randomUUID()
@@ -101,6 +107,11 @@ app.use('/api', async (req, res, next) => {
   req.member = Boolean(user)
   next()
 })
+if (enabled)
+  app.get(/^\/(tt|en)(\/.*)?$/, (req, res, next) =>
+    req.person.consent_version === version ? next() : notice(req, res, true),
+  )
+mountFrontend(app, db, preview)
 app.get('/api/v1/user_client', (req, res) => {
   res.json(
     req.member
@@ -114,14 +125,20 @@ app.get('/api/v1/user_client', (req, res) => {
   )
 })
 app.get('/api/v1/user_clients', (_, res) => res.json([]))
-app.post('/api/consent', async (req, res) => {
-  if (req.body?.version !== version) return res.sendStatus(400)
-  await db.query(
-    'UPDATE contributors SET consent_version=$1,consent_at=now() WHERE id=$2',
-    [version, req.person.id],
-  )
-  res.sendStatus(204)
-})
+app.post(
+  '/api/consent',
+  express.urlencoded({ extended: false }),
+  async (req, res) => {
+    if (req.body?.version !== version) return res.sendStatus(400)
+    await db.query(
+      'UPDATE contributors SET consent_version=$1,consent_at=now() WHERE id=$2',
+      [version, req.person.id],
+    )
+    if (req.is('application/x-www-form-urlencoded'))
+      return res.redirect(303, '/tt')
+    res.sendStatus(204)
+  },
+)
 app.use('/api', (req, res, next) => {
   if (!preview && req.person.consent_version !== version)
     return res.sendStatus(403)
@@ -131,9 +148,43 @@ function batchSize(req) {
   return Math.min(50, Math.max(1, Number.parseInt(req.query.count, 10) || 1))
 }
 
+async function feedback(req, res) {
+  const report = req.path === '/api/v1/reports'
+  const { kind, id, reasons } = report
+    ? req.body || {}
+    : {
+        kind: req.path.includes('skipped_sentences') ? 'sentence' : 'clip',
+        id: req.params.id,
+      }
+  if (
+    !['sentence', 'clip'].includes(kind) ||
+    !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+  )
+    return res.sendStatus(400)
+  if (
+    report &&
+    (!Array.isArray(reasons) ||
+      !reasons.length ||
+      reasons.length > 20 ||
+      reasons.some(r => typeof r !== 'string' || !r.trim() || r.length > 500))
+  )
+    return res.sendStatus(400)
+  const table = kind === 'sentence' ? 'sentences' : 'clips'
+  const result = await db.query(
+    `INSERT INTO feedback(contributor,kind,target,reasons)
+    SELECT $1,$2,id,$4 FROM ${table} WHERE id=$3
+    ON CONFLICT(contributor,kind,target) DO UPDATE SET reasons=coalesce(excluded.reasons,feedback.reasons)`,
+    [req.person.id, kind, id, reasons],
+  )
+  res.sendStatus(result.rowCount ? 204 : 404)
+}
 app.post(
-  ['/api/v1/skipped_sentences/:id', '/api/v1/skipped_clips/:id'],
-  (_, res) => res.sendStatus(204),
+  [
+    '/api/v1/skipped_sentences/:id',
+    '/api/v1/skipped_clips/:id',
+    '/api/v1/reports',
+  ],
+  feedback,
 )
 app.get('/api/v1/tt/clips/daily_count', async (req, res) => {
   const { rows } = await db.query(
@@ -152,7 +203,7 @@ app.get('/api/v1/tt/clips/votes/daily_count', async (req, res) => {
 app.get('/api/v1/tt/sentences', async (req, res) => {
   const result = await db.query(
     `SELECT id,text FROM sentences s WHERE status='accepted'
-    AND NOT EXISTS (SELECT FROM clips WHERE sentence_id=s.id AND speaker=$1) ORDER BY random() LIMIT $2`,
+    AND NOT EXISTS (SELECT FROM feedback WHERE contributor=$1 AND kind='sentence' AND target=s.id) AND NOT EXISTS (SELECT FROM clips WHERE sentence_id=s.id AND speaker=$1) ORDER BY random() LIMIT $2`,
     [req.person.id, batchSize(req)],
   )
   res.json(result.rows)
@@ -228,6 +279,7 @@ app.get('/api/v1/tt/clips', async (req, res) => {
   const { rows } = await db.query(
     `SELECT c.id,c.path,s.text,s.id AS sentence_id FROM clips c JOIN sentences s ON s.id=c.sentence_id
     WHERE speaker<>$1 AND c.consent_version=$2 AND NOT EXISTS (SELECT FROM votes WHERE clip_id=c.id AND voter=$1)
+    AND NOT EXISTS (SELECT FROM feedback WHERE contributor=$1 AND kind='clip' AND target=c.id)
     ORDER BY random() LIMIT $3`,
     [req.person.id, version, batchSize(req)],
   )
@@ -254,6 +306,15 @@ app.post('/api/v1/tt/clips/:id/votes', async (req, res) => {
 app.post('/api/v1/sentences', async (req, res) => {
   if (preview) return res.sendStatus(403)
   const text = req.body?.sentence
+  const source = req.body?.source
+  if (
+    req.body?.localeName !== 'tt' ||
+    typeof source !== 'string' ||
+    !source.trim() ||
+    source.length > 500 ||
+    /[\r\n\t]/.test(source)
+  )
+    return res.sendStatus(400)
   if (
     typeof text !== 'string' ||
     !text.trim() ||
@@ -262,12 +323,36 @@ app.post('/api/v1/sentences', async (req, res) => {
   )
     return res.sendStatus(400)
   const result = await db.query(
-    "INSERT INTO sentences(text,source,author,status) VALUES ($1,'community',$2,'pending') ON CONFLICT DO NOTHING",
-    [text.trim(), req.person.id],
+    "INSERT INTO sentences(text,source,author,status) VALUES ($1,$3,$2,'pending') ON CONFLICT DO NOTHING",
+    [text.trim(), req.person.id, source.trim()],
   )
   res.sendStatus(result.rowCount ? 201 : 409)
 })
 app.use('/api', (req, res, next) => (req.member ? next() : res.sendStatus(403)))
+app.get('/api/admin/reports', async (req, res) => {
+  if (!req.admin) return res.sendStatus(403)
+  res.json(
+    (
+      await db.query(
+        'SELECT kind,target,reasons,created_at FROM feedback WHERE reasons IS NOT NULL ORDER BY created_at DESC LIMIT 100',
+      )
+    ).rows,
+  )
+})
+app.patch('/api/v1/user_client', async (req, res) => {
+  const name = req.body?.username
+  if (typeof name !== 'string' || name.length > 80) return res.sendStatus(400)
+  await db.query('UPDATE contributors SET display_name=$1 WHERE id=$2', [
+    name.trim(),
+    req.person.id,
+  ])
+  res.json({
+    client_id: req.person.id,
+    username: name.trim(),
+    languages: [],
+    awards: [],
+  })
+})
 app.post('/api/profile', async (req, res) => {
   const { name, goal } = req.body
   if (
@@ -286,7 +371,7 @@ app.post('/api/profile', async (req, res) => {
 })
 app.get('/api/v1/sentences/review', async (req, res) => {
   const { rows } = await db.query(
-    `SELECT id,text FROM sentences s WHERE status='pending' AND author<>$1
+    `SELECT id AS "sentenceId",text AS sentence,source,1 AS "localeId", false AS "isValid", '' AS "variantTag", '' AS "variantName" FROM sentences s WHERE status='pending' AND author<>$1
     AND NOT EXISTS (SELECT FROM sentence_votes WHERE sentence_id=s.id AND voter=$1) ORDER BY created_at LIMIT 1`,
     [req.person.id],
   )

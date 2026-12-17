@@ -19,6 +19,8 @@ try {
       count(*) FILTER(WHERE v.valid) AS up_votes,count(*) FILTER(WHERE NOT v.valid) AS down_votes
     FROM clips c JOIN sentences s ON c.sentence_id=s.id JOIN votes v ON c.id=v.clip_id
     WHERE c.consent_version='cc0-1.0-v1' AND s.status='accepted'
+    AND NOT EXISTS (SELECT FROM feedback WHERE reasons IS NOT NULL AND
+      ((kind='sentence' AND target=s.id) OR (kind='clip' AND target=c.id)))
     GROUP BY c.id,s.text HAVING count(*) FILTER(WHERE v.valid)>=2 AND
       count(*) FILTER(WHERE v.valid)>count(*) FILTER(WHERE NOT v.valid)
     ORDER BY c.id`)

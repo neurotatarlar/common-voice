@@ -35,7 +35,14 @@ const LocalizedLocaleLink = ({
 }
 
 const Footer = React.memo(() => {
-  const [, toLocaleRoute] = useLocale()
+  const [locale, toLocaleRoute] = useLocale()
+  const operator = document.documentElement.dataset.operator
+  if (operator) return <footer><div id="moz-links"><div className="links">
+    <strong>{operator}</strong>
+    <Localized id="privacy"><a href={`/${locale}/privacy`} /></Localized>
+    <Localized id="terms"><a href={`/${locale}/terms`} /></Localized>
+    <a href="https://github.com/neurotatarlar/common-voice">GitHub</a>
+  </div></div></footer>
   return (
     <footer>
       <div id="moz-links">

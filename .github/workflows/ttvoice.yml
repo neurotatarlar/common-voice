@@ -61,6 +61,9 @@ jobs:
           push: true
           tags: ghcr.io/neurotatarlar/common-voice:${{ github.sha }}
   deploy:
+    permissions:
+      contents: read
+      packages: read
     needs: build
     if: github.ref == 'refs/heads/main' && vars.TTVOICE_DEPLOY == 'true'
     runs-on: ubuntu-latest
@@ -80,4 +83,4 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/deploy
           printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/deploy ttvoice@87.242.117.200 "$DIGEST"
+          printf '%s' "$GH_TOKEN" | ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/deploy ttvoice@87.242.117.200 "$DIGEST"

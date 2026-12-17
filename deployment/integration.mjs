@@ -32,7 +32,10 @@ const admin = new pg.Client({ connectionString: process.env.DATABASE_URL })
 await admin.connect()
 const testName = 'voice_test_' + crypto.randomUUID().replaceAll('-', '')
 await admin.query('CREATE DATABASE ' + testName)
-process.env.DATABASE_URL = new URL('/' + testName, process.env.DATABASE_URL).href
+process.env.DATABASE_URL = new URL(
+  '/' + testName,
+  process.env.DATABASE_URL,
+).href
 const { db, migrate } = await import('./db.mjs')
 const directory = await mkdtemp(join(tmpdir(), 'ttvoice-'))
 const storage = new S3rver({
@@ -93,6 +96,40 @@ try {
       break
     await wait(200)
   }
+  const tester = await guest()
+  assert.equal(
+    (await request('v1/skipped_sentences/' + sentence.id, tester, '{}')).status,
+    204,
+  )
+  assert.deepEqual(await (await request('v1/tt/sentences', tester)).json(), [])
+  assert.equal(
+    (
+      await request(
+        'v1/reports',
+        tester,
+        JSON.stringify({
+          kind: 'sentence',
+          id: sentence.id,
+          reasons: ['test'],
+        }),
+      )
+    ).status,
+    204,
+  )
+  assert.equal(
+    (await db.query('SELECT FROM feedback WHERE reasons IS NOT NULL')).rowCount,
+    1,
+  )
+  await db.query('DELETE FROM feedback')
+  const page = await fetch(origin + '/tt')
+  assert.match(await page.text(), /yasalma.*|CC0/)
+  const consent = await fetch(origin + '/api/consent', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { origin, cookie: page.headers.get('set-cookie').split(';')[0] },
+    body: new URLSearchParams({ version: 'cc0-1.0-v1' }),
+  })
+  assert.equal(consent.status, 303)
   const speaker = await guest()
   const audio = execFileSync('ffmpeg', [
     '-v',

@@ -5,7 +5,7 @@ install -d -m 700 /etc/ttvoice
 install -m 600 runtime.env /etc/ttvoice/voice.env
 install -m 600 migrate.env /etc/ttvoice/migrate.env
 install -m 755 deploy.sh dispatch.sh export.sh /opt/ttvoice/
-install -m 644 compose.yaml nginx.conf /opt/ttvoice/
+install -m 644 compose.yaml preview.yaml nginx.conf /opt/ttvoice/
 if ! id ttvoice >/dev/null 2>&1; then
   useradd -m -s /bin/bash ttvoice
 fi

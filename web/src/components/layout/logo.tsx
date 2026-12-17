@@ -10,7 +10,7 @@ interface Props {
 const Logo = ({ isReverse }: Props) => {
   return (
     <LocaleLink className="Logo" to="">
-      <LogoImage isReverse={isReverse} />
+      {document.documentElement.dataset.operator || <LogoImage isReverse={isReverse} />}
     </LocaleLink>
   );
 };

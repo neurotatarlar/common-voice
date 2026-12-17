@@ -58,6 +58,13 @@ export function mountFrontend(app, db, preview) {
           '<head>',
           '<head><script src="/analytics-disabled.js"></script>',
         )
+      html = html.replace(
+        '<html ',
+        '<html data-operator="yasalma" ' +
+          (preview || !process.env.OIDC_ISSUER
+            ? 'data-guest-only="true" '
+            : ''),
+      )
       if (preview)
         html = html.replace(
           '<html ',

@@ -258,7 +258,7 @@ class Layout extends React.PureComponent<LayoutProps, LayoutState> {
             <div>
               {user.account ? (
                 <UserMenu />
-              ) : isBuildingProfile ? null : (
+              ) : document.documentElement.dataset.guestOnly || isBuildingProfile ? null : (
                 <>
                   <Localized id="login-signup">
                     <LinkButton
@@ -356,7 +356,7 @@ class Layout extends React.PureComponent<LayoutProps, LayoutState> {
                 <Localized id="logout">
                   <LinkButton rounded href="/logout" className="auth-button" />
                 </Localized>
-              ) : (
+              ) : document.documentElement.dataset.guestOnly ? null : (
                 <Localized id="login-signup">
                   <LinkButton rounded href="/login" className="auth-button" />
                 </Localized>
