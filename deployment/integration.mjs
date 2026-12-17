@@ -53,7 +53,7 @@ async function request(path, cookie, body, headers = {}) {
   })
 }
 async function guest() {
-  const response = await request('me', '')
+  const response = await request('v1/user_client', '')
   assert.equal(response.status, 200)
   const cookie = response.headers.get('set-cookie').split(';')[0]
   assert.equal((await request('v1/tt/sentences', cookie)).status, 403)
@@ -122,7 +122,7 @@ try {
   assert.equal((await vote(speaker)).status, 409)
   for (let i = 0; i < 2; i++) {
     const reviewer = await guest()
-    assert.equal((await vote(reviewer)).status, 204)
+    assert.equal((await vote(reviewer)).status, 200)
     assert.equal((await vote(reviewer)).status, 409)
   }
   const release = spawn(process.execPath, ['release.mjs'], {

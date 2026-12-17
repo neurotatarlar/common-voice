@@ -4,11 +4,9 @@
     "@aws-sdk/lib-storage": "^3.1192.0",
     "@aws-sdk/s3-request-presigner": "^3.1192.0",
     "cookie-parser": "^1.4.7",
-    "esbuild": "^0.28.2",
     "express": "^5.3.0",
     "express-openid-connect": "^3.4.1",
     "express-rate-limit": "^8.7.6",
-    "multer": "^2.5.0",
     "pg": "^8.23.1",
     "redis": "^6.4.0",
     "tar-stream": "^3.3.0"

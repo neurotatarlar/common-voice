@@ -5,7 +5,7 @@ import cookieParser from 'cookie-parser'
 import { createClient } from 'redis'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { mountFrontend } from './frontend.mjs'
 import { db, transaction } from './db.mjs'
 import * as store from './storage.mjs'
 
@@ -14,7 +14,10 @@ const app = express()
 const origin = env.CV_PUBLIC_ORIGIN
 const enabled = env.CV_COLLECTION_OPEN === 'true'
 const preview = env.CV_PREVIEW === 'true'
-if (preview && (enabled || origin !== 'http://localhost:9010' || !env.SESSION_SECRET))
+if (
+  preview &&
+  (enabled || origin !== 'http://localhost:9010' || !env.SESSION_SECRET)
+)
   throw Error('Preview requires a private localhost origin and signed sessions')
 const version = preview ? 'preview-v1' : 'cc0-1.0-v1'
 const admins = (env.ADMIN_SUBJECTS || '').split(',').filter(Boolean)
@@ -53,7 +56,8 @@ if (enabled) {
   )
 }
 app.use((req, res, next) => {
-  if (preview && req.get('host') !== 'localhost:9010') return res.sendStatus(403)
+  if (preview && req.get('host') !== 'localhost:9010')
+    return res.sendStatus(403)
   if (!enabled && !preview)
     return res
       .status(503)
@@ -62,7 +66,7 @@ app.use((req, res, next) => {
     return res.sendStatus(403)
   next()
 })
-app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))))
+mountFrontend(app, db, preview)
 app.use(
   '/api',
   rateLimit({ windowMs: 60000, limit: 90 }),
@@ -97,23 +101,19 @@ app.use('/api', async (req, res, next) => {
   req.member = Boolean(user)
   next()
 })
-app.get('/api/me', async (req, res) => {
-  const { id, display_name, daily_goal, consent_version } = req.person
-  const { rows } = await db.query(
-    'SELECT count(*) FROM clips WHERE speaker=$1 AND created_at>=current_date',
-    [id],
+app.get('/api/v1/user_client', (req, res) => {
+  res.json(
+    req.member
+      ? {
+          client_id: req.person.id,
+          username: req.person.display_name,
+          languages: [],
+          awards: [],
+        }
+      : null,
   )
-  res.json({
-    preview,
-    display_name,
-    daily_goal,
-    today: rows[0].count,
-    member: req.member,
-    admin: req.admin,
-    consent: consent_version === version,
-    contact: env.OPERATOR_CONTACT,
-  })
 })
+app.get('/api/v1/user_clients', (_, res) => res.json([]))
 app.post('/api/consent', async (req, res) => {
   if (req.body?.version !== version) return res.sendStatus(400)
   await db.query(
@@ -123,14 +123,37 @@ app.post('/api/consent', async (req, res) => {
   res.sendStatus(204)
 })
 app.use('/api', (req, res, next) => {
-  if (req.person.consent_version !== version) return res.sendStatus(403)
+  if (!preview && req.person.consent_version !== version)
+    return res.sendStatus(403)
   next()
+})
+function batchSize(req) {
+  return Math.min(50, Math.max(1, Number.parseInt(req.query.count, 10) || 1))
+}
+
+app.post(
+  ['/api/v1/skipped_sentences/:id', '/api/v1/skipped_clips/:id'],
+  (_, res) => res.sendStatus(204),
+)
+app.get('/api/v1/tt/clips/daily_count', async (req, res) => {
+  const { rows } = await db.query(
+    'SELECT count(*)::int AS total FROM clips WHERE speaker=$1 AND created_at>=current_date',
+    [req.person.id],
+  )
+  res.json(rows[0].total)
+})
+app.get('/api/v1/tt/clips/votes/daily_count', async (req, res) => {
+  const { rows } = await db.query(
+    'SELECT count(*)::int AS total FROM votes WHERE voter=$1 AND created_at>=current_date',
+    [req.person.id],
+  )
+  res.json(rows[0].total)
 })
 app.get('/api/v1/tt/sentences', async (req, res) => {
   const result = await db.query(
     `SELECT id,text FROM sentences s WHERE status='accepted'
-    AND NOT EXISTS (SELECT FROM clips WHERE sentence_id=s.id AND speaker=$1) ORDER BY random() LIMIT 1`,
-    [req.person.id],
+    AND NOT EXISTS (SELECT FROM clips WHERE sentence_id=s.id AND speaker=$1) ORDER BY random() LIMIT $2`,
+    [req.person.id, batchSize(req)],
   )
   res.json(result.rows)
 })
@@ -197,27 +220,25 @@ app.post(
       [req.person.id, sentence, path, version],
     )
     if (!result.rowCount) await store.remove(store.clips, path)
-    res.sendStatus(result.rowCount ? 201 : 409)
+    if (!result.rowCount) return res.sendStatus(409)
+    res.status(201).json({ challengeEnded: false })
   },
 )
 app.get('/api/v1/tt/clips', async (req, res) => {
   const { rows } = await db.query(
-    `SELECT c.id,c.path,s.text FROM clips c JOIN sentences s ON s.id=c.sentence_id
+    `SELECT c.id,c.path,s.text,s.id AS sentence_id FROM clips c JOIN sentences s ON s.id=c.sentence_id
     WHERE speaker<>$1 AND c.consent_version=$2 AND NOT EXISTS (SELECT FROM votes WHERE clip_id=c.id AND voter=$1)
-    ORDER BY random() LIMIT 1`,
-    [req.person.id, version],
+    ORDER BY random() LIMIT $3`,
+    [req.person.id, version, batchSize(req)],
   )
-  const clip = rows[0]
   res.json(
-    clip
-      ? [
-          {
-            id: clip.id,
-            text: clip.text,
-            audioSrc: await store.signedUrl(store.clips, clip.path),
-          },
-        ]
-      : [],
+    await Promise.all(
+      rows.map(async clip => ({
+        id: clip.id,
+        sentence: { id: clip.sentence_id, text: encodeURIComponent(clip.text) },
+        audioSrc: await store.signedUrl(store.clips, clip.path),
+      })),
+    ),
   )
 })
 app.post('/api/v1/tt/clips/:id/votes', async (req, res) => {
@@ -227,7 +248,8 @@ app.post('/api/v1/tt/clips/:id/votes', async (req, res) => {
     WHERE id=$2 AND speaker<>$1 AND consent_version=$4 ON CONFLICT DO NOTHING`,
     [req.person.id, req.params.id, req.body.isValid, version],
   )
-  res.sendStatus(result.rowCount ? 204 : 409)
+  if (!result.rowCount) return res.sendStatus(409)
+  res.json({ challengeEnded: false })
 })
 app.post('/api/v1/sentences', async (req, res) => {
   if (preview) return res.sendStatus(403)

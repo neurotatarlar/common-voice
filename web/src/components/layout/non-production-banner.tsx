@@ -15,11 +15,13 @@ const NonProductionBanner = () => {
 
   return (
     <div className="non-production-banner">
-      <span>
+      {document.documentElement.dataset.previewNotice ? (
+        <span>{document.documentElement.dataset.previewNotice}</span>
+      ) : <span>
         <span aria-hidden={true}>⚠️</span> You&apos;re not on{' '}
         <a href={URLS.HTTP_ROOT}>the production website</a>. Voice data is not
         collected here.
-      </span>
+      </span>}
       <button onClick={() => setHide(true)}>Close</button>
     </div>
   );
