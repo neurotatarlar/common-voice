@@ -129,7 +129,17 @@ try {
   )
   assert.equal((await db.query('SELECT FROM privacy_requests')).rowCount, 1)
   const page = await fetch(origin + '/tt/speak')
-  assert.match(await page.text(), /name="destination" value="\/tt\/speak"/)
+  const consentHtml = await page.text()
+  assert.match(consentHtml, /rel="icon" type="image\/png" href="\/favicon.png"/)
+  const icon = await fetch(origin + '/favicon.png')
+  assert.equal(icon.headers.get('content-type'), 'image/png')
+  assert.equal(
+    Buffer.from(await icon.arrayBuffer())
+      .subarray(1, 4)
+      .toString(),
+    'PNG',
+  )
+  assert.match(consentHtml, /name="destination" value="\/tt\/speak"/)
   const consent = await fetch(origin + '/api/consent', {
     method: 'POST',
     redirect: 'manual',

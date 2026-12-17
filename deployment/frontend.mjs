@@ -65,7 +65,10 @@ export function mountFrontend(app, db, preview) {
   for (const dir of ['dist', 'img', 'font']) {
     app.use('/' + dir, express.static(join(root, dir)))
   }
-  app.get('/favicon.ico', (_, res) => res.sendFile(join(root, 'favicon.ico')))
+  // The upstream favicon is a PNG despite its .ico filename.
+  app.get(['/favicon.ico', '/favicon.png'], (_, res) =>
+    res.type('png').sendFile(join(root, 'favicon.ico')),
+  )
   app.get(['/', '/speak', '/listen', '/write', '/review'], (req, res) =>
     res.redirect(
       '/tt' + (req.path === '/' ? req.originalUrl.slice(1) : req.originalUrl),
@@ -79,12 +82,16 @@ export function mountFrontend(app, db, preview) {
       const index = await readFile(join(root, 'index.html'), 'utf8')
       html = index
         .replace(
+          'https://commonvoice.mozilla.org/img/voice-touch-icon.png',
+          '/favicon.png',
+        )
+        .replace(
           /<script\b(?![^>]*src="\/dist\/)[^>]*>[\s\S]*?<\/script>/gi,
           '',
         )
         .replace(
           '<head>',
-          '<head><script src="/analytics-disabled.js"></script>',
+          '<head><link rel="icon" type="image/png" href="/favicon.png"><script src="/analytics-disabled.js"></script>',
         )
       html = html.replace(
         '<html ',

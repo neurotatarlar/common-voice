@@ -14,7 +14,7 @@ export function notice(req, res, form = false) {
       "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
     'Cache-Control': 'no-store',
   })
-  res.send(`<!doctype html><html lang="${tt ? 'tt' : 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>yasalma</title>
+  res.send(`<!doctype html><html lang="${tt ? 'tt' : 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" href="/favicon.png"><title>yasalma</title>
  <main><h1>yasalma · ${tt ? 'Татарча тавыш җыю' : 'Tatar speech collection'}</h1>
  <p>${tt ? 'Бу бәйсез проектны Mozilla түгел, yasalma алып бара. Сезнең тавышыгызны танырга мөмкин. Үз тавышыгызны гына яздырыгыз. Шәхси мәгълүмат кертмәгез.' : 'This independent project is operated by yasalma, separately from Mozilla. Your voice may identify you. Record only yourself and omit personal information.'}</p>
  <p>${tt ? 'Тикшерелгән аудио һәм текстлар тәхәллүсле код белән ачык җыентыкта бастырыла ала. Аларны һәркем, шул исәптән коммерция максатларында һәм ясалма интеллект өйрәтү өчен дә, куллана ала. Таратылган күчермәләрне кире кайтарып булмый.' : 'Approved recordings and text may be published with a pseudonymous identifier. Anyone may reuse them, including commercially and for AI training. Distributed copies cannot be recalled.'} <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a></p>
