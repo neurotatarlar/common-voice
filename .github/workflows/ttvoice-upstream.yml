@@ -1,29 +1,92 @@
 name: Review Common Voice upstream
 on: workflow_dispatch
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 jobs:
   merge:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.sync.outputs.revision }}
+      branch: ${{ steps.sync.outputs.branch }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Prepare review branch
-        env:
-          GH_TOKEN: ${{ github.token }}
+        id: sync
         run: |
           git remote add upstream https://github.com/common-voice/common-voice.git
           git fetch upstream main
           if git merge-base --is-ancestor upstream/main HEAD; then exit 0; fi
-          branch="sync/common-voice-$GITHUB_RUN_ID"
+          branch="sync/common-voice-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git switch -c "$branch"
           git config user.name github-actions
-          git config user.email github-actions[bot]@users.noreply.github.com
-          git merge --no-ff --no-edit upstream/main
-          git diff --name-only HEAD^ HEAD -- server/src/lib/model/db/migrations > "$RUNNER_TEMP/migrations"
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+
+          # Preserve the fork's workflow directory, including upstream files we deleted.
+          git merge --no-ff --no-commit upstream/main || git rev-parse --verify MERGE_HEAD
+          git restore --source=HEAD --staged --worktree -- .github/workflows
+          if git ls-files -u | grep .; then
+            echo '::error::Resolve the remaining upstream conflicts manually.'
+            exit 1
+          fi
+          git commit -m "Merge upstream Common Voice for review"
           git push origin "$branch"
-          gh pr create --base main --head "$branch" --title "Review upstream Common Voice changes" --body "Review PostgreSQL parity for these upstream migration changes
-          $(cat "$RUNNER_TEMP/migrations")"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+  # A branch pushed with GITHUB_TOKEN needs explicit checks on its merge commit.
+  compatibility:
+    needs: merge
+    if: needs.merge.outputs.revision != ''
+    uses: ./.github/workflows/test-application.yaml
+    with:
+      revision: ${{ needs.merge.outputs.revision }}
+  integration:
+    needs: merge
+    if: needs.merge.outputs.revision != ''
+    uses: ./.github/workflows/ttvoice.yml
+    with:
+      revision: ${{ needs.merge.outputs.revision }}
+
+  review:
+    needs: [merge, compatibility, integration]
+    if: ${{ !cancelled() && needs.merge.outputs.revision != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.merge.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open review request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.merge.outputs.branch }}
+          MYSQL: ${{ needs.compatibility.result }}
+          TATAR: ${{ needs.integration.result }}
+        run: |
+          {
+            echo "MySQL compatibility — $MYSQL"
+            echo "Tatar integration — $TATAR"
+            echo "Review these upstream workflow changes separately. The merge excludes them."
+            git diff --name-status HEAD^1...HEAD^2 -- .github/workflows
+            echo "Check PostgreSQL parity for these migration changes."
+            git diff --name-status HEAD^1 HEAD -- server/src/lib/model/db/migrations
+          } > "$RUNNER_TEMP/review"
+          cat "$RUNNER_TEMP/review" >> "$GITHUB_STEP_SUMMARY"
+          flags=()
+          if [[ $MYSQL != success || $TATAR != success ]]; then flags+=(--draft); fi
+          if ! gh pr create --base main --head "$BRANCH" --title "Review upstream Common Voice changes" \
+            --body-file "$RUNNER_TEMP/review" "${flags[@]}" 2>"$RUNNER_TEMP/pr-error"; then
+            cat "$RUNNER_TEMP/pr-error" >&2
+            grep -qi 'not permitted to create or approve pull requests' "$RUNNER_TEMP/pr-error" || exit 1
+            echo "::warning::GitHub requires a maintainer to open the pull request."
+            echo "[Open review request]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1)" >> "$GITHUB_STEP_SUMMARY"
+          fi

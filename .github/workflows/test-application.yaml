@@ -1,6 +1,15 @@
-name: Test Application
+name: Upstream MySQL compatibility
 
-on: ['pull_request']
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   test-server:
@@ -10,7 +19,7 @@ jobs:
         ports:
           - 3306:3306
         env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: yes
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
           MYSQL_USER: voicecommons
           MYSQL_PASSWORD: voicecommons
         options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
@@ -20,6 +29,9 @@ jobs:
         node-version: [24.x]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
